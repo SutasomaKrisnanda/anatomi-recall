@@ -10,11 +10,15 @@ import {
   Upload,
   BookOpen,
   AlertCircle,
+  Download,
+  Share2,
+  CheckCircle2,
 } from 'lucide-react';
 import { AppShell } from '../components/layout/AppShell';
 import { ConfirmDialog } from '../components/layout/ConfirmDialog';
 import { useObjectUrl } from '../hooks/useObjectUrl';
 import type { MemorizationSet, StoredImage } from '../types/anatomy';
+import { exportAllSetsAsJson, exportSetAsJson } from '../utils/exportImport';
 
 interface DashboardPageProps {
   sets: MemorizationSet[];
@@ -26,7 +30,7 @@ interface DashboardPageProps {
   onManageSet: (setId: string) => void;
   onStartMatching: (setId: string) => void;
   onDeleteSet: (setId: string) => Promise<void>;
-  onImportJsonFile: (file: File) => Promise<void>;
+  onImportJsonFile: (file: File) => Promise<number>;
 }
 
 function formatIndonesianDate(isoDate?: string): string {
@@ -48,10 +52,11 @@ interface SetCardProps {
   onPractice: () => void;
   onManage: () => void;
   onMatch: () => void;
+  onShare: () => void;
   onDelete: () => void;
 }
 
-function SetCard({ set, image, onPractice, onManage, onMatch, onDelete }: SetCardProps) {
+function SetCard({ set, image, onPractice, onManage, onMatch, onShare, onDelete }: SetCardProps) {
   const thumbUrl = useObjectUrl(image?.blob);
   const totalCount = set.structures.length;
   const mappedCount = set.structures.filter((s) => s.status === 'mapped').length;
@@ -145,6 +150,17 @@ function SetCard({ set, image, onPractice, onManage, onMatch, onDelete }: SetCar
 
           <button
             type="button"
+            disabled={!image}
+            onClick={onShare}
+            aria-label={`Bagikan atau ekspor set ${set.title}`}
+            title="Bagikan / Ekspor JSON"
+            className="inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white p-2 text-slate-500 transition-colors hover:border-teal-200 hover:bg-teal-50 hover:text-teal-700 disabled:opacity-40"
+          >
+            <Share2 className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
             onClick={onDelete}
             aria-label={`Hapus set ${set.title}`}
             title="Hapus Set"
@@ -172,7 +188,9 @@ export function DashboardPage({
 }: DashboardPageProps) {
   const [deleteTarget, setDeleteTarget] = useState<MemorizationSet | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
+  const [exportingAll, setExportingAll] = useState(false);
   const jsonInputRef = useRef<HTMLInputElement>(null);
 
   const stats = useMemo(() => {
@@ -203,13 +221,49 @@ export function DashboardPage({
     e.target.value = '';
     if (!file) return;
     setImportError(null);
+    setNotice(null);
     setImporting(true);
     try {
-      await onImportJsonFile(file);
+      const count = await onImportJsonFile(file);
+      setNotice(`Berhasil mengimpor ${count} set hafalan.`);
     } catch (err) {
       setImportError(err instanceof Error ? err.message : 'Gagal mengimpor file JSON.');
     } finally {
       setImporting(false);
+    }
+  };
+
+  const handleShareSingleSet = async (set: MemorizationSet) => {
+    const image = imagesMap.get(set.imageId);
+    if (!image) return;
+    setImportError(null);
+    setNotice(null);
+    try {
+      const outcome = await exportSetAsJson(set, image, true);
+      if (outcome === 'downloaded') {
+        setNotice(`File JSON "${set.title}" berhasil diunduh dan siap dibagikan.`);
+      } else if (outcome === 'shared') {
+        setNotice(`Set "${set.title}" berhasil dibagikan.`);
+      }
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : 'Gagal mengekspor set.');
+    }
+  };
+
+  const handleExportAll = async () => {
+    if (sets.length === 0) return;
+    setImportError(null);
+    setNotice(null);
+    setExportingAll(true);
+    try {
+      const outcome = await exportAllSetsAsJson(sets, imagesMap, false);
+      if (outcome === 'downloaded') {
+        setNotice(`Berhasil mengekspor semua (${sets.length}) set ke satu file JSON.`);
+      }
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : 'Gagal mengekspor semua set.');
+    } finally {
+      setExportingAll(false);
     }
   };
 
@@ -226,6 +280,20 @@ export function DashboardPage({
             className="hidden"
             onChange={handleJsonChange}
           />
+          {sets.length > 0 && (
+            <button
+              type="button"
+              disabled={exportingAll}
+              onClick={handleExportAll}
+              title="Ekspor semua set menjadi 1 file JSON"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-60"
+            >
+              <Download className="h-4 w-4" />
+              <span className="hidden md:inline">
+                {exportingAll ? 'Mengekspor...' : 'Ekspor Semua'}
+              </span>
+            </button>
+          )}
           <button
             type="button"
             disabled={importing}
@@ -250,6 +318,22 @@ export function DashboardPage({
         <div className="mb-6 flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
           <span>{error ?? importError}</span>
+        </div>
+      )}
+
+      {notice && (
+        <div className="mb-6 flex items-center justify-between gap-2.5 rounded-xl border border-teal-200 bg-teal-50 p-4 text-sm text-teal-900">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-teal-700" />
+            <span>{notice}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            className="text-xs font-medium text-teal-700 hover:underline"
+          >
+            Tutup
+          </button>
         </div>
       )}
 
@@ -340,6 +424,7 @@ export function DashboardPage({
                     onPractice={() => onStartPractice(set.id)}
                     onManage={() => onManageSet(set.id)}
                     onMatch={() => onStartMatching(set.id)}
+                    onShare={() => void handleShareSingleSet(set)}
                     onDelete={() => setDeleteTarget(set)}
                   />
                 ))}
@@ -362,6 +447,7 @@ export function DashboardPage({
                   onPractice={() => onStartPractice(set.id)}
                   onManage={() => onManageSet(set.id)}
                   onMatch={() => onStartMatching(set.id)}
+                  onShare={() => void handleShareSingleSet(set)}
                   onDelete={() => setDeleteTarget(set)}
                 />
               ))}

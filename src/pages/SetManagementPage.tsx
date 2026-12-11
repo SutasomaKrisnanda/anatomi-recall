@@ -9,6 +9,7 @@ import {
   AlertCircle,
   Check,
   X,
+  Share2,
 } from 'lucide-react';
 import { AppShell } from '../components/layout/AppShell';
 import { ConfirmDialog } from '../components/layout/ConfirmDialog';
@@ -224,14 +225,24 @@ export function SetManagementPage({
       headerActions={
         <div className="flex items-center gap-2">
           {image && (
-            <button
-              type="button"
-              onClick={() => exportSetAsJson(set, image)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-            >
-              <Download className="h-4 w-4" />
-              <span className="hidden sm:inline">Ekspor JSON</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => void exportSetAsJson(set, image, true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <Share2 className="h-4 w-4" />
+                <span className="hidden sm:inline">Bagikan</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void exportSetAsJson(set, image, false)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <Download className="h-4 w-4" />
+                <span className="hidden sm:inline">Ekspor JSON</span>
+              </button>
+            </>
           )}
           <button
             type="button"

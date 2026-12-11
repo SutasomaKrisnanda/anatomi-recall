@@ -37,9 +37,12 @@ export function App() {
     setView({ name: 'dashboard' });
   };
 
-  const handleImportJsonFile = async (file: File) => {
-    const { set, image } = await parseImportedSetJson(file);
-    await createSet(set, image);
+  const handleImportJsonFile = async (file: File): Promise<number> => {
+    const items = await parseImportedSetJson(file);
+    for (const { set, image } of items) {
+      await createSet(set, image);
+    }
+    return items.length;
   };
 
   const handleUpdateLastPracticed = async (setId: string, isoDate: string) => {
