@@ -36,9 +36,10 @@ export interface ToleranceRingOverlay {
 interface AnatomicalImageCanvasProps {
   image: StoredImage | null | undefined;
   markers?: CanvasMarker[];
-  draftPoint?: AnatomicalPoint | null;
+  draftPoints?: AnatomicalPoint[];
   draftLabel?: string;
-  toleranceRing?: ToleranceRingOverlay | null;
+  onDraftPointClick?: (index: number) => void;
+  toleranceRings?: ToleranceRingOverlay[];
   interactive?: boolean;
   onImageClick?: (point: AnatomicalPoint) => void;
   onMarkerClick?: (markerId: string) => void;
@@ -70,9 +71,10 @@ function getBadgeClasses(variant: MarkerVariant, isSelected: boolean): string {
 export function AnatomicalImageCanvas({
   image,
   markers = [],
-  draftPoint = null,
+  draftPoints = [],
   draftLabel,
-  toleranceRing = null,
+  onDraftPointClick,
+  toleranceRings = [],
   interactive = true,
   onImageClick,
   onMarkerClick,
@@ -169,27 +171,31 @@ export function AnatomicalImageCanvas({
     }));
   }, [markers, containerRect, image, imageDims, transform]);
 
-  const draftScreenPos = useMemo(() => {
-    if (!draftPoint || !image || containerRect.width <= 0) return null;
-    return normalizedToContainerPoint(draftPoint, containerRect, imageDims, transform);
-  }, [draftPoint, image, containerRect, imageDims, transform]);
+  const draftScreenPositions = useMemo(() => {
+    if (!image || containerRect.width <= 0 || draftPoints.length === 0) return [];
+    return draftPoints.map((pt) =>
+      normalizedToContainerPoint(pt, containerRect, imageDims, transform),
+    );
+  }, [draftPoints, image, containerRect, imageDims, transform]);
 
-  const ringOverlay = useMemo(() => {
-    if (!toleranceRing || !image || containerRect.width <= 0) return null;
-    const center = normalizedToContainerPoint(
-      toleranceRing.center,
-      containerRect,
-      imageDims,
-      transform,
-    );
-    const radiusPx = getToleranceRadiusPx(
-      toleranceRing.radius,
-      containerRect,
-      imageDims,
-      transform.zoom,
-    );
-    return { ...center, radiusPx, correct: toleranceRing.correct };
-  }, [toleranceRing, image, containerRect, imageDims, transform]);
+  const ringOverlays = useMemo(() => {
+    if (!image || containerRect.width <= 0 || toleranceRings.length === 0) return [];
+    return toleranceRings.map((ring) => {
+      const center = normalizedToContainerPoint(
+        ring.center,
+        containerRect,
+        imageDims,
+        transform,
+      );
+      const radiusPx = getToleranceRadiusPx(
+        ring.radius,
+        containerRect,
+        imageDims,
+        transform.zoom,
+      );
+      return { ...center, radiusPx, correct: ring.correct };
+    });
+  }, [toleranceRings, image, containerRect, imageDims, transform]);
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     if (!image) return;
@@ -325,17 +331,18 @@ export function AnatomicalImageCanvas({
         className="pointer-events-none absolute inset-0 h-full w-full"
         aria-hidden="true"
       >
-        {ringOverlay && (
+        {ringOverlays.map((ring, idx) => (
           <circle
-            cx={ringOverlay.x}
-            cy={ringOverlay.y}
-            r={ringOverlay.radiusPx}
-            fill={ringOverlay.correct ? 'rgba(16, 185, 129, 0.14)' : 'rgba(13, 148, 136, 0.14)'}
-            stroke={ringOverlay.correct ? '#10b981' : '#0f766e'}
+            key={`ring-${idx}`}
+            cx={ring.x}
+            cy={ring.y}
+            r={ring.radiusPx}
+            fill={ring.correct ? 'rgba(16, 185, 129, 0.14)' : 'rgba(13, 148, 136, 0.14)'}
+            stroke={ring.correct ? '#10b981' : '#0f766e'}
             strokeWidth={2}
             strokeDasharray="6 4"
           />
-        )}
+        ))}
 
         {laidOutMarkers.map((item) => (
           <g key={`line-${item.id}`}>
@@ -377,26 +384,26 @@ export function AnatomicalImageCanvas({
           </g>
         ))}
 
-        {draftScreenPos && (
-          <g>
+        {draftScreenPositions.map((pos, idx) => (
+          <g key={`draft-svg-${idx}`}>
             <circle
-              cx={draftScreenPos.x}
-              cy={draftScreenPos.y}
+              cx={pos.x}
+              cy={pos.y}
               r={14}
               fill="rgba(13, 148, 136, 0.22)"
               stroke="#14b8a6"
               strokeWidth={2}
             />
             <circle
-              cx={draftScreenPos.x}
-              cy={draftScreenPos.y}
+              cx={pos.x}
+              cy={pos.y}
               r={5}
               fill="#0f766e"
               stroke="#ffffff"
               strokeWidth={2}
             />
           </g>
-        )}
+        ))}
       </svg>
 
       {/* Touchable Marker Buttons */}
@@ -431,19 +438,33 @@ export function AnatomicalImageCanvas({
         );
       })}
 
-      {/* Draft Marker Label */}
-      {draftScreenPos && draftLabel && (
-        <div
-          style={{
-            left: `${draftScreenPos.x}px`,
-            top: `${Math.max(24, draftScreenPos.y - 24)}px`,
-            transform: 'translate(-50%, -100%)',
-          }}
-          className="pointer-events-none absolute z-20 rounded-md bg-teal-700 px-2.5 py-1 text-xs font-medium text-white shadow-md"
-        >
-          {draftLabel}
-        </div>
-      )}
+      {/* Draft Marker Badges (clickable to remove individual point if handler provided) */}
+      {draftScreenPositions.map((pos, idx) => {
+        const badgeText =
+          draftScreenPositions.length > 1
+            ? `${draftLabel ? `${draftLabel} ` : ''}#${idx + 1}`
+            : (draftLabel ?? `#${idx + 1}`);
+        return (
+          <button
+            key={`draft-badge-${idx}`}
+            type="button"
+            data-canvas-control="true"
+            onClick={(e) => {
+              e.stopPropagation();
+              onDraftPointClick?.(idx);
+            }}
+            title={onDraftPointClick ? 'Klik untuk menghapus titik ini' : badgeText}
+            style={{
+              left: `${pos.x}px`,
+              top: `${Math.max(24, pos.y - 20)}px`,
+              transform: 'translate(-50%, -100%)',
+            }}
+            className="absolute z-20 rounded-md bg-teal-700 px-2.5 py-1 text-xs font-medium text-white shadow-md hover:bg-rose-600 transition-colors"
+          >
+            {badgeText}
+          </button>
+        );
+      })}
 
       {/* Zoom Controls */}
       <div

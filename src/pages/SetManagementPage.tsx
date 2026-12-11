@@ -8,6 +8,7 @@ import {
   EyeOff,
   AlertCircle,
   Check,
+  X,
 } from 'lucide-react';
 import { AppShell } from '../components/layout/AppShell';
 import { ConfirmDialog } from '../components/layout/ConfirmDialog';
@@ -25,6 +26,7 @@ import type {
 } from '../types/anatomy';
 import { fileToStoredImage, validateImageFile } from '../utils/image';
 import { exportSetAsJson } from '../utils/exportImport';
+import { getStructurePoints, withStructurePoints } from '../utils/structurePoints';
 
 interface SetManagementPageProps {
   set: MemorizationSet;
@@ -65,18 +67,18 @@ export function SetManagementPage({
 
   const markers: CanvasMarker[] = useMemo(
     () =>
-      structures
-        .filter((s) => s.status === 'mapped' && Boolean(s.point))
-        .map((s) => {
-          const num = structures.findIndex((item) => item.id === s.id) + 1;
-          return {
-            id: s.id,
-            label: `${num}. ${s.name}`,
-            shortLabel: `${num}. ${s.name}`,
-            point: s.point!,
-            variant: s.id === selectedStructureId ? 'active' : 'default',
-          };
-        }),
+      structures.flatMap((s, idx) => {
+        if (s.status !== 'mapped') return [];
+        const pts = getStructurePoints(s);
+        const num = idx + 1;
+        return pts.map((pt, ptIdx) => ({
+          id: `${s.id}::${ptIdx}`,
+          label: pts.length > 1 ? `${num}. ${s.name} (#${ptIdx + 1})` : `${num}. ${s.name}`,
+          shortLabel: pts.length > 1 ? `${num}.${ptIdx + 1} ${s.name}` : `${num}. ${s.name}`,
+          point: pt,
+          variant: s.id === selectedStructureId ? ('active' as const) : ('default' as const),
+        }));
+      }),
     [structures, selectedStructureId],
   );
 
@@ -106,11 +108,13 @@ export function SetManagementPage({
     }
   };
 
-  const handleCanvasClickForReposition = async (point: AnatomicalPoint) => {
+  const handleCanvasClickForAddPoint = async (point: AnatomicalPoint) => {
     if (!selectedStructureId) return;
-    const next = structures.map((s) =>
-      s.id === selectedStructureId ? { ...s, status: 'mapped' as const, point } : s,
-    );
+    const next = structures.map((s) => {
+      if (s.id !== selectedStructureId) return s;
+      const existingPts = getStructurePoints(s);
+      return withStructurePoints(s, [...existingPts, point]);
+    });
     setStructures(next);
     await onSaveSet({
       ...set,
@@ -122,11 +126,29 @@ export function SetManagementPage({
     });
   };
 
+  const handleRemovePointFromSelected = async (pointIdx: number) => {
+    if (!selectedStructureId) return;
+    const next = structures.map((s) => {
+      if (s.id !== selectedStructureId) return s;
+      const remaining = getStructurePoints(s).filter((_, i) => i !== pointIdx);
+      if (remaining.length === 0) {
+        return { ...s, status: 'pending' as const, point: undefined, points: undefined };
+      }
+      return withStructurePoints(s, remaining);
+    });
+    setStructures(next);
+    await onSaveSet({
+      ...set,
+      structures: next,
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
   const handleMarkSelectedUnavailable = async () => {
     if (!selectedStructureId) return;
     const next = structures.map((s) =>
       s.id === selectedStructureId
-        ? { ...s, status: 'unavailable' as const, point: undefined }
+        ? { ...s, status: 'unavailable' as const, point: undefined, points: undefined }
         : s,
     );
     setStructures(next);
@@ -169,6 +191,7 @@ export function SetManagementPage({
           ...s,
           status: 'pending' as const,
           point: undefined,
+          points: undefined,
         }))
       : structures;
 
@@ -315,14 +338,14 @@ export function SetManagementPage({
               markers={markers}
               selectedMarkerId={selectedStructureId}
               interactive={Boolean(selectedStructureId)}
-              onMarkerClick={(id) => setSelectedStructureId(id)}
-              onImageClick={handleCanvasClickForReposition}
+              onMarkerClick={(id) => setSelectedStructureId(id.split('::')[0])}
+              onImageClick={handleCanvasClickForAddPoint}
             />
 
             <p className="text-xs text-slate-500">
               {selectedStructure
-                ? `Struktur dipilih: "${selectedStructure.name}". Klik/sentuh gambar untuk memindahkan titiknya.`
-                : 'Klik salah satu penanda di gambar atau pilih struktur di panel kanan untuk mengubah lokasinya.'}
+                ? `Struktur dipilih: "${selectedStructure.name}". Klik/sentuh gambar untuk menambah titik baru.`
+                : 'Klik salah satu penanda di gambar atau pilih struktur di panel kanan untuk menambah atau menghapus titiknya.'}
             </p>
           </div>
 
@@ -335,8 +358,24 @@ export function SetManagementPage({
               <div className="border-b border-teal-100 bg-teal-50/70 px-4 py-3 text-xs">
                 <p className="font-semibold text-teal-900">{selectedStructure.name}</p>
                 <p className="mt-0.5 text-teal-700">
-                  Klik langsung pada gambar untuk menandai/memindahkan posisi.
+                  Klik langsung pada gambar untuk menambah titik lokasi struktur ini.
                 </p>
+                {getStructurePoints(selectedStructure).length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {getStructurePoints(selectedStructure).map((_, ptIdx) => (
+                      <button
+                        key={`sel-pt-${ptIdx}`}
+                        type="button"
+                        onClick={() => handleRemovePointFromSelected(ptIdx)}
+                        className="inline-flex items-center gap-1 rounded-md border border-teal-200 bg-white px-2 py-0.5 font-medium text-teal-800 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700"
+                        title="Hapus titik ini"
+                      >
+                        <span>Titik #{ptIdx + 1}</span>
+                        <X className="h-3 w-3" />
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={handleMarkSelectedUnavailable}
@@ -373,7 +412,7 @@ export function SetManagementPage({
                         }`}
                       >
                         {s.status === 'mapped'
-                          ? 'Terpetakan'
+                          ? `${getStructurePoints(s).length} titik`
                           : s.status === 'unavailable'
                             ? 'Tidak ada'
                             : 'Pending'}

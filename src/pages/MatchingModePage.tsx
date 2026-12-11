@@ -8,6 +8,7 @@ import {
   MapPin,
   Pencil,
   ListChecks,
+  X,
 } from 'lucide-react';
 import { AppShell } from '../components/layout/AppShell';
 import {
@@ -20,6 +21,7 @@ import type {
   MemorizationSet,
   StoredImage,
 } from '../types/anatomy';
+import { getStructurePoints, withStructurePoints } from '../utils/structurePoints';
 
 interface MatchingModePageProps {
   set: MemorizationSet;
@@ -51,13 +53,14 @@ export function MatchingModePage({
 
   const [currentIndex, setCurrentIndex] = useState(initialIndex);
   const currentStructure = structures[currentIndex];
-  const [draftPoint, setDraftPoint] = useState<AnatomicalPoint | null>(
-    currentStructure?.point ?? null,
+  const [draftPoints, setDraftPoints] = useState<AnatomicalPoint[]>(() =>
+    currentStructure ? getStructurePoints(currentStructure) : [],
   );
 
-  // Keep draftPoint synced when switching currentIndex
+  // Keep draftPoints synced when switching currentIndex
   useEffect(() => {
-    setDraftPoint(structures[currentIndex]?.point ?? null);
+    const target = structures[currentIndex];
+    setDraftPoints(target ? getStructurePoints(target) : []);
   }, [currentIndex, structures]);
 
   const counts = useMemo(() => {
@@ -96,11 +99,9 @@ export function MatchingModePage({
   };
 
   const handleConfirmPoint = async () => {
-    if (!currentStructure || !draftPoint) return;
+    if (!currentStructure || draftPoints.length === 0) return;
     const nextList = structures.map((s, idx) =>
-      idx === currentIndex
-        ? { ...s, status: 'mapped' as const, point: draftPoint }
-        : s,
+      idx === currentIndex ? withStructurePoints(s, draftPoints) : s,
     );
     setHistoryStack((prev) => [...prev, currentIndex]);
     setStructures(nextList);
@@ -112,12 +113,12 @@ export function MatchingModePage({
     if (!currentStructure) return;
     const nextList = structures.map((s, idx) =>
       idx === currentIndex
-        ? { ...s, status: 'unavailable' as const, point: undefined }
+        ? { ...s, status: 'unavailable' as const, point: undefined, points: undefined }
         : s,
     );
     setHistoryStack((prev) => [...prev, currentIndex]);
     setStructures(nextList);
-    setDraftPoint(null);
+    setDraftPoints([]);
     await persistStructures(nextList);
     advanceToNextPending(nextList, currentIndex);
   };
@@ -136,34 +137,34 @@ export function MatchingModePage({
 
   const canvasMarkers: CanvasMarker[] = useMemo(() => {
     if (summaryMode) {
-      return structures
-        .filter((s) => s.status === 'mapped' && s.point)
-        .map((s) => {
-          const num = structures.findIndex((item) => item.id === s.id) + 1;
-          return {
-            id: s.id,
-            label: `${num}. ${s.name}`,
-            shortLabel: `${num}. ${s.name}`,
-            point: s.point!,
-            variant: 'default',
-          };
-        });
+      return structures.flatMap((s) => {
+        if (s.status !== 'mapped') return [];
+        const pts = getStructurePoints(s);
+        const num = structures.findIndex((item) => item.id === s.id) + 1;
+        return pts.map((pt, ptIdx) => ({
+          id: `${s.id}::${ptIdx}`,
+          label: pts.length > 1 ? `${num}. ${s.name} (#${ptIdx + 1})` : `${num}. ${s.name}`,
+          shortLabel: pts.length > 1 ? `${num}.${ptIdx + 1} ${s.name}` : `${num}. ${s.name}`,
+          point: pt,
+          variant: 'default' as const,
+        }));
+      });
     }
 
     if (!showPreviousMarkers) return [];
 
-    return structures
-      .filter((s, idx) => idx !== currentIndex && s.status === 'mapped' && s.point)
-      .map((s) => {
-        const num = structures.findIndex((item) => item.id === s.id) + 1;
-        return {
-          id: s.id,
-          label: `${num}. ${s.name}`,
-          shortLabel: `${num}`,
-          point: s.point!,
-          variant: 'muted',
-        };
-      });
+    return structures.flatMap((s, idx) => {
+      if (idx === currentIndex || s.status !== 'mapped') return [];
+      const pts = getStructurePoints(s);
+      const num = idx + 1;
+      return pts.map((pt, ptIdx) => ({
+        id: `${s.id}::${ptIdx}`,
+        label: pts.length > 1 ? `${num}. ${s.name} (#${ptIdx + 1})` : `${num}. ${s.name}`,
+        shortLabel: pts.length > 1 ? `${num}.${ptIdx + 1}` : `${num}`,
+        point: pt,
+        variant: 'muted' as const,
+      }));
+    });
   }, [summaryMode, showPreviousMarkers, structures, currentIndex]);
 
   const handleFinishAll = async () => {
@@ -225,7 +226,8 @@ export function MatchingModePage({
               markers={canvasMarkers}
               interactive={false}
               onMarkerClick={(markerId) => {
-                const idx = structures.findIndex((s) => s.id === markerId);
+                const structId = markerId.split('::')[0];
+                const idx = structures.findIndex((s) => s.id === structId);
                 if (idx !== -1) {
                   setSummaryMode(false);
                   setCurrentIndex(idx);
@@ -292,7 +294,7 @@ export function MatchingModePage({
                       </p>
                       <p className="text-xs text-slate-500">
                         {s.status === 'mapped'
-                          ? 'Terpetakan'
+                          ? `Terpetakan (${getStructurePoints(s).length} titik)`
                           : s.status === 'unavailable'
                             ? 'Tidak ada di gambar'
                             : 'Belum dipetakan'}
@@ -322,12 +324,16 @@ export function MatchingModePage({
             <AnatomicalImageCanvas
               image={image}
               markers={canvasMarkers}
-              draftPoint={draftPoint}
+              draftPoints={draftPoints}
               draftLabel={currentStructure?.name}
+              onDraftPointClick={(idx) =>
+                setDraftPoints((prev) => prev.filter((_, i) => i !== idx))
+              }
               interactive
-              onImageClick={(pt) => setDraftPoint(pt)}
+              onImageClick={(pt) => setDraftPoints((prev) => [...prev, pt])}
               onMarkerClick={(markerId) => {
-                const idx = structures.findIndex((s) => s.id === markerId);
+                const structId = markerId.split('::')[0];
+                const idx = structures.findIndex((s) => s.id === structId);
                 if (idx !== -1) setCurrentIndex(idx);
               }}
             />
@@ -372,21 +378,47 @@ export function MatchingModePage({
               </div>
 
               <p className="mt-4 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
-                {draftPoint
-                  ? 'Titik dipilih. Klik/sentuh area lain jika ingin menggeser posisi, lalu klik Konfirmasi.'
-                  : 'Sentuh atau klik langsung pada gambar untuk menandai posisi struktur ini.'}
+                {draftPoints.length > 0
+                  ? `${draftPoints.length} titik dipilih. Klik gambar untuk menambah titik lain (untuk area/struktur multipel), atau klik label titik di gambar untuk menghapusnya.`
+                  : 'Sentuh atau klik pada gambar untuk menandai posisi struktur ini (bisa lebih dari satu titik).'}
               </p>
+
+              {draftPoints.length > 0 && (
+                <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                  {draftPoints.map((_, idx) => (
+                    <button
+                      key={`chip-${idx}`}
+                      type="button"
+                      onClick={() => setDraftPoints((prev) => prev.filter((_, i) => i !== idx))}
+                      className="inline-flex items-center gap-1 rounded-md border border-teal-200 bg-teal-50 px-2 py-1 text-xs font-medium text-teal-800 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700"
+                      title="Hapus titik ini"
+                    >
+                      <span>Titik #{idx + 1}</span>
+                      <X className="h-3 w-3" />
+                    </button>
+                  ))}
+                  {draftPoints.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setDraftPoints([])}
+                      className="px-2 py-1 text-xs font-medium text-rose-600 hover:underline"
+                    >
+                      Hapus semua
+                    </button>
+                  )}
+                </div>
+              )}
 
               {/* Primary Actions */}
               <div className="mt-4 space-y-2.5">
                 <button
                   type="button"
-                  disabled={!draftPoint}
+                  disabled={draftPoints.length === 0}
                   onClick={handleConfirmPoint}
                   className="flex w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-teal-800 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400"
                 >
                   <Check className="h-4 w-4" />
-                  Konfirmasi Lokasi
+                  Konfirmasi Lokasi ({draftPoints.length} titik)
                 </button>
 
                 <div className="grid grid-cols-2 gap-2">

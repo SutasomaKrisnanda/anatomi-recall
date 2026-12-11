@@ -28,7 +28,7 @@ import type {
   PracticeSession,
   StoredImage,
 } from '../types/anatomy';
-import { getShorterSideNormalizedDistance } from '../utils/coordinates';
+import { evaluatePointAgainstStructure, getStructurePoints } from '../utils/structurePoints';
 
 interface TrainingModePageProps {
   set: MemorizationSet;
@@ -67,7 +67,10 @@ export function TrainingModePage({
   onBack,
 }: TrainingModePageProps) {
   const mappedStructures = useMemo(
-    () => set.structures.filter((s) => s.status === 'mapped' && Boolean(s.point)),
+    () =>
+      set.structures.filter(
+        (s) => s.status === 'mapped' && getStructurePoints(s).length > 0,
+      ),
     [set.structures],
   );
 
@@ -144,12 +147,15 @@ export function TrainingModePage({
   const currentQuestion = queue[questionIndex];
 
   const handleImageAnswer = (selectedPoint: AnatomicalPoint) => {
-    if (phase !== 'active' || paused || currentAnswer || !currentQuestion?.point) return;
+    if (phase !== 'active' || paused || currentAnswer || !currentQuestion) return;
+
+    const refPoints = getStructurePoints(currentQuestion);
+    if (refPoints.length === 0) return;
 
     const imgDims = { width: image?.width ?? 1, height: image?.height ?? 1 };
-    const distance = getShorterSideNormalizedDistance(
+    const { closestPoint, distance } = evaluatePointAgainstStructure(
       selectedPoint,
-      currentQuestion.point,
+      refPoints,
       imgDims,
     );
     const correct = distance <= toleranceRadius;
@@ -158,7 +164,8 @@ export function TrainingModePage({
       structureId: currentQuestion.id,
       structureName: currentQuestion.name,
       selectedPoint,
-      referencePoint: currentQuestion.point,
+      referencePoint: closestPoint,
+      referencePoints: refPoints,
       correct,
       distance,
       answeredAt: new Date().toISOString(),
@@ -214,15 +221,20 @@ export function TrainingModePage({
 
   const activeMarkers: CanvasMarker[] = useMemo(() => {
     if (!currentAnswer) return [];
-    const list: CanvasMarker[] = [
-      {
-        id: 'reference-point',
-        label: currentAnswer.structureName,
-        shortLabel: currentAnswer.structureName,
-        point: currentAnswer.referencePoint,
-        variant: 'correct',
-      },
-    ];
+    const refPts = currentAnswer.referencePoints ?? [currentAnswer.referencePoint];
+    const list: CanvasMarker[] = refPts.map((pt, idx) => ({
+      id: `reference-point-${idx}`,
+      label:
+        refPts.length > 1
+          ? `${currentAnswer.structureName} (#${idx + 1})`
+          : currentAnswer.structureName,
+      shortLabel:
+        refPts.length > 1
+          ? `${currentAnswer.structureName} #${idx + 1}`
+          : currentAnswer.structureName,
+      point: pt,
+      variant: 'correct',
+    }));
     if (!currentAnswer.correct) {
       list.push({
         id: 'user-point',
@@ -235,13 +247,14 @@ export function TrainingModePage({
     return list;
   }, [currentAnswer]);
 
-  const toleranceRing: ToleranceRingOverlay | null = useMemo(() => {
-    if (!currentAnswer) return null;
-    return {
-      center: currentAnswer.referencePoint,
+  const toleranceRings: ToleranceRingOverlay[] = useMemo(() => {
+    if (!currentAnswer) return [];
+    const refPts = currentAnswer.referencePoints ?? [currentAnswer.referencePoint];
+    return refPts.map((pt) => ({
+      center: pt,
       radius: toleranceRadius,
       correct: currentAnswer.correct,
-    };
+    }));
   }, [currentAnswer, toleranceRadius]);
 
   const incorrectFromThisSession = useMemo(
@@ -469,7 +482,7 @@ export function TrainingModePage({
             <AnatomicalImageCanvas
               image={image}
               markers={activeMarkers}
-              toleranceRing={toleranceRing}
+              toleranceRings={toleranceRings}
               interactive={!currentAnswer && !paused}
               onImageClick={handleImageAnswer}
             />

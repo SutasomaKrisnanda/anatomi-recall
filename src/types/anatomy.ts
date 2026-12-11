@@ -13,7 +13,10 @@ export interface AnatomicalStructure {
   category?: string;
   description?: string;
   status: StructureStatus;
+  /** Primary/legacy single point for backward compatibility */
   point?: AnatomicalPoint;
+  /** Multiple anatomical points for complex areas or bilateral structures */
+  points?: AnatomicalPoint[];
 }
 
 export interface MemorizationSet {
@@ -47,6 +50,7 @@ export interface PracticeAnswer {
   structureName: string;
   selectedPoint: AnatomicalPoint;
   referencePoint: AnatomicalPoint;
+  referencePoints?: AnatomicalPoint[];
   correct: boolean;
   /** Normalized distance relative to shorter image dimension */
   distance: number;
